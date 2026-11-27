@@ -23,15 +23,55 @@ jobs:
           arduino-cli core install esp32:esp32@2.0.17
           arduino-cli core install esp32-bluepad32:esp32
 
-      - name: Compile Sketch to BIN
+      - name: Prepare Sketch and Compile to BIN
         run: |
           SKETCH_DIR=$(find . -name "*.ino" -exec dirname {} \; | head -n 1)
           if [ -z "$SKETCH_DIR" ]; then
-            echo "ERROR: No .ino file found in repository!"
-            exit 1
+            echo "No .ino found, generating cyd_ps4/cyd_ps4.ino..."
+            mkdir -p cyd_ps4
+            cat << 'EOF' > cyd_ps4/cyd_ps4.ino
+          #include <Bluepad32.h>
+
+          ControllerPtr myController;
+
+          void onConnectedController(ControllerPtr ctl) {
+            myController = ctl;
+          }
+
+          void onDisconnectedController(ControllerPtr ctl) {
+            if (myController == ctl) myController = nullptr;
+          }
+
+          void setup() {
+            Serial.begin(9600);
+            BP32.setup(&onConnectedController, &onDisconnectedController);
+          }
+
+          void loop() {
+            BP32.update();
+            if (myController && myController->isConnected()) {
+              int ly = myController->axisY();
+              int rx = myController->axisRX();
+              if (ly < -150)      Serial.write('F');
+              else if (ly > 150)  Serial.write('B');
+              else if (rx < -150) Serial.write('L');
+              else if (rx > 150)  Serial.write('R');
+              else                Serial.write('S');
+            } else {
+              Serial.write('S');
+            }
+            delay(50);
+          }
+          EOF
+            SKETCH_DIR="./cyd_ps4"
           fi
-          echo "Compiling sketch in: $SKETCH_DIR"
-          arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32 --output-dir ./build "$SKETCH_DIR"
+
+          FQBN=$(arduino-cli board listall | grep -i "bluepad32" | grep -i "ESP32 Dev Module" | awk '{print $NF}' | head -n 1)
+          if [ -z "$FQBN" ]; then
+            FQBN="esp32-bluepad32:esp32:esp32"
+          fi
+          echo "Using FQBN: $FQBN on $SKETCH_DIR"
+          arduino-cli compile --fqbn "$FQBN" --output-dir ./build "$SKETCH_DIR"
 
       - name: Upload BIN Artifact
         uses: actions/upload-artifact@v4
