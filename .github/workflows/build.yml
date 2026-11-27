@@ -23,13 +23,11 @@ jobs:
           arduino-cli core install esp32:esp32@2.0.17
           arduino-cli core install esp32-bluepad32:esp32
 
-      - name: Prepare Sketch and Compile to BIN
+      - name: Write Sketch and Compile to BIN
         run: |
-          SKETCH_DIR=$(find . -name "*.ino" -exec dirname {} \; | head -n 1)
-          if [ -z "$SKETCH_DIR" ]; then
-            echo "No .ino found, generating cyd_ps4/cyd_ps4.ino..."
-            mkdir -p cyd_ps4
-            cat << 'EOF' > cyd_ps4/cyd_ps4.ino
+          rm -rf ./cyd_ps4
+          mkdir -p ./cyd_ps4
+          cat << 'EOF' > ./cyd_ps4/cyd_ps4.ino
           #include <Bluepad32.h>
 
           ControllerPtr myController;
@@ -39,7 +37,9 @@ jobs:
           }
 
           void onDisconnectedController(ControllerPtr ctl) {
-            if (myController == ctl) myController = nullptr;
+            if (myController == ctl) {
+              myController = nullptr;
+            }
           }
 
           void setup() {
@@ -49,29 +49,31 @@ jobs:
 
           void loop() {
             BP32.update();
+
             if (myController && myController->isConnected()) {
               int ly = myController->axisY();
               int rx = myController->axisRX();
-              if (ly < -150)      Serial.write('F');
-              else if (ly > 150)  Serial.write('B');
-              else if (rx < -150) Serial.write('L');
-              else if (rx > 150)  Serial.write('R');
-              else                Serial.write('S');
+
+              if (ly < -150) {
+                Serial.write('F');
+              } else if (ly > 150) {
+                Serial.write('B');
+              } else if (rx < -150) {
+                Serial.write('L');
+              } else if (rx > 150) {
+                Serial.write('R');
+              } else {
+                Serial.write('S');
+              }
             } else {
               Serial.write('S');
             }
+
             delay(50);
           }
           EOF
-            SKETCH_DIR="./cyd_ps4"
-          fi
-
-          FQBN=$(arduino-cli board listall | grep -i "bluepad32" | grep -i "ESP32 Dev Module" | awk '{print $NF}' | head -n 1)
-          if [ -z "$FQBN" ]; then
-            FQBN="esp32-bluepad32:esp32:esp32"
-          fi
-          echo "Using FQBN: $FQBN on $SKETCH_DIR"
-          arduino-cli compile --fqbn "$FQBN" --output-dir ./build "$SKETCH_DIR"
+          ls -la ./cyd_ps4
+          arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32 --output-dir ./build ./cyd_ps4
 
       - name: Upload BIN Artifact
         uses: actions/upload-artifact@v4
