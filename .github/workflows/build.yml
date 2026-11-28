@@ -14,7 +14,7 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | sh
           sudo mv bin/arduino-cli /usr/local/bin/
 
-      - name: Install ESP32 2.0.17 & Bluepad32 Cores
+      - name: Install ESP32 2.0.17, Bluepad32 Core & TFT_eSPI
         run: |
           arduino-cli config init
           arduino-cli config add board_manager.additional_urls https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
@@ -22,6 +22,7 @@ jobs:
           arduino-cli core update-index
           arduino-cli core install esp32:esp32@2.0.17
           arduino-cli core install esp32-bluepad32:esp32
+          arduino-cli lib install "TFT_eSPI"
 
       - name: Write Sketch and Compile to BIN
         run: |
@@ -29,8 +30,15 @@ jobs:
           mkdir -p ./cyd_ps4
           cat << 'EOF' > ./cyd_ps4/cyd_ps4.ino
           #include <Bluepad32.h>
+          #include <TFT_eSPI.h>
 
-          ControllerPtr myController;
+          TFT_eSPI tft = TFT_eSPI();
+          ControllerPtr myController = nullptr;
+
+          char lastCmd = 0;
+          bool lastConnected = false;
+          int lastLy = 999;
+          int lastRx = 999;
 
           void onConnectedController(ControllerPtr ctl) {
             myController = ctl;
@@ -42,38 +50,102 @@ jobs:
             }
           }
 
+          void sendCommand(char cmd) {
+            Serial.write(cmd);
+            Serial2.write(cmd);
+          }
+
+          void updateScreen(bool connected, char cmd, int ly, int rx) {
+            if (connected != lastConnected) {
+              lastConnected = connected;
+              if (connected) {
+                tft.fillRect(0, 0, 320, 65, TFT_DARKGREEN);
+                tft.setTextColor(TFT_WHITE, TFT_DARKGREEN);
+                tft.drawString("PS4: CONNECTED", 18, 20, 4);
+              } else {
+                tft.fillRect(0, 0, 320, 65, TFT_RED);
+                tft.setTextColor(TFT_WHITE, TFT_RED);
+                tft.drawString("PS4: DISCONNECTED", 15, 12, 4);
+                tft.drawString("Hold SHARE + PS to pair", 18, 42, 2);
+              }
+            }
+
+            if (cmd != lastCmd) {
+              lastCmd = cmd;
+              tft.fillRect(0, 75, 320, 90, TFT_BLACK);
+              tft.setTextColor(TFT_CYAN, TFT_BLACK);
+
+              if (cmd == 'F')      tft.drawString("CMD: FORWARD (F)", 18, 105, 4);
+              else if (cmd == 'B') tft.drawString("CMD: BACKWARD (B)", 18, 105, 4);
+              else if (cmd == 'L') tft.drawString("CMD: LEFT (L)", 18, 105, 4);
+              else if (cmd == 'R') tft.drawString("CMD: RIGHT (R)", 18, 105, 4);
+              else {
+                tft.setTextColor(TFT_YELLOW, TFT_BLACK);
+                tft.drawString("CMD: STOP (S)", 18, 105, 4);
+              }
+            }
+
+            if (abs(ly - lastLy) > 10 || abs(rx - lastRx) > 10) {
+              lastLy = ly;
+              lastRx = rx;
+              tft.fillRect(0, 175, 320, 65, TFT_BLACK);
+              tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+              String info = "Left Stick Y: " + String(ly) + "   Right Stick X: " + String(rx);
+              tft.drawString(info, 15, 195, 2);
+            }
+          }
+
           void setup() {
+            pinMode(21, OUTPUT);
+            digitalWrite(21, HIGH);
+
+            tft.init();
+            tft.setRotation(1);
+            tft.fillScreen(TFT_BLACK);
+
             Serial.begin(9600);
+            Serial2.begin(9600, SERIAL_8N1, 22, 27);
+
+            lastConnected = true;
+            updateScreen(false, 'S', 0, 0);
+
             BP32.setup(&onConnectedController, &onDisconnectedController);
           }
 
           void loop() {
             BP32.update();
 
-            if (myController && myController->isConnected()) {
-              int ly = myController->axisY();
-              int rx = myController->axisRX();
+            bool connected = (myController && myController->isConnected());
+            char cmd = 'S';
+            int ly = 0;
+            int rx = 0;
 
-              if (ly < -150) {
-                Serial.write('F');
-              } else if (ly > 150) {
-                Serial.write('B');
-              } else if (rx < -150) {
-                Serial.write('L');
-              } else if (rx > 150) {
-                Serial.write('R');
+            if (connected) {
+              ly = myController->axisY();
+              rx = myController->axisRX();
+
+              if (ly < -120) {
+                cmd = 'F';
+              } else if (ly > 120) {
+                cmd = 'B';
+              } else if (rx < -120) {
+                cmd = 'L';
+              } else if (rx > 120) {
+                cmd = 'R';
               } else {
-                Serial.write('S');
+                cmd = 'S';
               }
-            } else {
-              Serial.write('S');
             }
 
-            delay(50);
+            sendCommand(cmd);
+            updateScreen(connected, cmd, ly, rx);
+            delay(40);
           }
           EOF
           ls -la ./cyd_ps4
-          arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32 --output-dir ./build ./cyd_ps4
+          arduino-cli compile --fqbn esp32-bluepad32:esp32:esp32 \
+            --build-property "build.extra_flags=-DUSER_SETUP_LOADED=1 -DILI9341_2_DRIVER=1 -DTFT_WIDTH=240 -DTFT_HEIGHT=320 -DTFT_MISO=12 -DTFT_MOSI=13 -DTFT_SCLK=14 -DTFT_CS=15 -DTFT_DC=2 -DTFT_RST=-1 -DTFT_BL=21 -DTFT_BACKLIGHT_ON=HIGH -DSPI_FREQUENCY=55000000 -DSPI_READ_FREQUENCY=20000000 -DLOAD_GLCD=1 -DLOAD_FONT2=1 -DLOAD_FONT4=1" \
+            --output-dir ./build ./cyd_ps4
 
       - name: Upload BIN Artifact
         uses: actions/upload-artifact@v4
