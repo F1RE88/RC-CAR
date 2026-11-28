@@ -9,24 +9,28 @@ bool lastConnected = false;
 int lastLy = 999;
 int lastRx = 999;
 
+// Deadzone for stick
+const int DEADZONE = 120;
+
 void onConnectedController(ControllerPtr ctl) {
   myController = ctl;
+  Serial.println("Controller connected");
 }
 
 void onDisconnectedController(ControllerPtr ctl) {
   if (myController == ctl) {
     myController = nullptr;
+    Serial.println("Controller disconnected");
   }
 }
 
 void sendCommand(char cmd) {
-  // Send to BOTH CYD TX pins (GPIO 1 on P1 and GPIO 27 on CN1) at 9600 baud
-  Serial.write(cmd);
-  Serial2.write(cmd);
+  Serial.write(cmd);   // GPIO 1  (P1 header TX)
+  Serial2.write(cmd);  // GPIO 27 (CN1 header TX)
 }
 
 void updateScreen(bool connected, char cmd, int ly, int rx) {
-  // Redraw connection banner only when connection state changes
+  // Connection banner
   if (connected != lastConnected) {
     lastConnected = connected;
     if (connected) {
@@ -41,35 +45,35 @@ void updateScreen(bool connected, char cmd, int ly, int rx) {
     }
   }
 
-  // Redraw big command box when command changes
+  // Command box
   if (cmd != lastCmd) {
     lastCmd = cmd;
     tft.fillRect(0, 75, 320, 90, TFT_BLACK);
     tft.setTextColor(TFT_CYAN, TFT_BLACK);
 
-    if (cmd == 'F')      tft.drawString("CMD: FORWARD (F)", 18, 105, 4);
+    if      (cmd == 'F') tft.drawString("CMD: FORWARD (F)",  18, 105, 4);
     else if (cmd == 'B') tft.drawString("CMD: BACKWARD (B)", 18, 105, 4);
-    else if (cmd == 'L') tft.drawString("CMD: LEFT (L)", 18, 105, 4);
-    else if (cmd == 'R') tft.drawString("CMD: RIGHT (R)", 18, 105, 4);
+    else if (cmd == 'L') tft.drawString("CMD: LEFT (L)",     18, 105, 4);
+    else if (cmd == 'R') tft.drawString("CMD: RIGHT (R)",    18, 105, 4);
     else {
       tft.setTextColor(TFT_YELLOW, TFT_BLACK);
       tft.drawString("CMD: STOP (S)", 18, 105, 4);
     }
   }
 
-  // Update stick numbers when moved
+  // Stick values
   if (abs(ly - lastLy) > 10 || abs(rx - lastRx) > 10) {
     lastLy = ly;
     lastRx = rx;
     tft.fillRect(0, 175, 320, 65, TFT_BLACK);
     tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
-    String info = "Left Stick Y: " + String(ly) + "   Right Stick X: " + String(rx);
+    String info = "LY: " + String(ly) + "   RX: " + String(rx);
     tft.drawString(info, 15, 195, 2);
   }
 }
 
 void setup() {
-  // Turn ON CYD screen backlight (GPIO 21)
+  // Backlight
   pinMode(21, OUTPUT);
   digitalWrite(21, HIGH);
 
@@ -77,11 +81,10 @@ void setup() {
   tft.setRotation(1);
   tft.fillScreen(TFT_BLACK);
 
-  // Start UART on both GPIO 1 (P1) and GPIO 27 (CN1)
-  Serial.begin(9600);
-  Serial2.begin(9600, SERIAL_8N1, 22, 27);
+  // UARTs
+  Serial.begin(9600);                          // P1 header (GPIO 1)
+  Serial2.begin(9600, SERIAL_8N1, 22, 27);     // RX=22, TX=27 (CN1 header)
 
-  // Draw initial disconnected state
   lastConnected = true;
   updateScreen(false, 'S', 0, 0);
 
@@ -97,20 +100,14 @@ void loop() {
   int rx = 0;
 
   if (connected) {
-    ly = myController->axisY();   // Left Joystick Up/Down (-512 = Forward, +512 = Backward)
-    rx = myController->axisRX();  // Right Joystick Left/Right (-512 = Left, +512 = Right)
+    ly = myController->axisY();    // -512 = up (forward), +512 = down (back)
+    rx = myController->axisRX();   // -512 = left, +512 = right
 
-    if (ly < -120) {
-      cmd = 'F'; // Left joystick forward -> every wheel forward
-    } else if (ly > 120) {
-      cmd = 'B'; // Left joystick backward -> every wheel backward
-    } else if (rx < -120) {
-      cmd = 'L'; // Right joystick left -> turn left
-    } else if (rx > 120) {
-      cmd = 'R'; // Right joystick right -> turn right
-    } else {
-      cmd = 'S'; // Centered -> stop
-    }
+    if      (ly < -DEADZONE) cmd = 'F';
+    else if (ly >  DEADZONE) cmd = 'B';
+    else if (rx < -DEADZONE) cmd = 'L';
+    else if (rx >  DEADZONE) cmd = 'R';
+    else                     cmd = 'S';
   }
 
   sendCommand(cmd);
